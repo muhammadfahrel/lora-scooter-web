@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LoRa Scooter Monitoring System</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #0f172a; color: #f8fafc; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #334155; flex-wrap: wrap; gap: 10px; }
+        h1 { font-size: 1.5rem; color: #38bdf8; }
+        .status-badge { padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; background: #1e293b; border: 1px solid #334155; }
+        .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .card { background: #1e293b; padding: 18px; border-radius: 12px; border: 1px solid #334155; }
+        .card-title { font-size: 0.85rem; color: #94a3b8; margin-bottom: 8px; }
+        .card-value { font-size: 1.6rem; font-weight: bold; color: #f8fafc; }
+        .card-sub { font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+        .badge-on { color: #4ade80; }
+        .badge-off { color: #f87171; }
+        #map { height: 420px; width: 100%; border-radius: 12px; border: 1px solid #334155; margin-bottom: 20px; z-index: 1; }
+        .table-container { background: #1e293b; border-radius: 12px; border: 1px solid #334155; overflow-x: auto; padding: 15px; }
+        .table-container h2 { font-size: 1.1rem; margin-bottom: 12px; color: #38bdf8; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; }
+        th { color: #94a3b8; font-weight: 600; }
+        tr:hover { background-color: #273549; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🛵 LoRa Scooter Monitoring System</h1>
+            <div class="status-badge" id="last-update">Menunggu data...</div>
+        </header>
+
+        <div class="grid-cards">
+            <div class="card">
+                <div class="card-title">Baterai Skuter</div>
+                <div class="card-value" id="val-bat">-- %</div>
+                <div class="card-sub">Status Daya</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Suhu</div>
+                <div class="card-value" id="val-temp">-- °C</div>
+                <div class="card-sub">Sensor DHT11</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Kelembapan</div>
+                <div class="card-value" id="val-hum">-- %</div>
+                <div class="card-sub">Sensor DHT11</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Relay (Kunci Kontak)</div>
+                <div class="card-value" id="val-relay">--</div>
+                <div class="card-sub">Status Aktuator</div>
+            </div>
+            <div class="card">
+                <div class="card-title">Buzzer (Alarm)</div>
+                <div class="card-value" id="val-buzzer">--</div>
+                <div class="card-sub">Status Peringatan</div>
+            </div>
+        </div>
+
+        <div id="map"></div>
+
+        <div class="table-container">
+            <h2>Riwayat 20 Data Terakhir</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Waktu</th>
+                        <th>Latitude</th>
+                        <th>Longitude</th>
+                        <th>Suhu</th>
+                        <th>Kelembapan</th>
+                        <th>Baterai</th>
+                        <th>Relay</th>
+                        <th>Buzzer</th>
+                    </tr>
+                </thead>
+                <tbody id="history-body">
+                    <tr><td colspan="8" style="text-align:center;">Memuat data...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map').setView([-7.7956, 110.3695], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+
+        let marker = null;
+        let pathLine = L.polyline([], { color: '#38bdf8', weight: 4 }).addTo(map);
+
+        function formatWaktu(isoString) {
+            const date = new Date(isoString);
+            return date.toLocaleString('id-ID', {
+                day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'
+            });
+        }
+
+        async function fetchScooterData() {
+            try {
+                const res = await fetch('/api/latest');
+                const data = await res.json();
+
+                if (!Array.isArray(data) || data.length === 0) return;
+
+                const latest = data[0];
+
+                document.getElementById('last-update').textContent = 'Update: ' + formatWaktu(latest.created_at);
+                document.getElementById('val-bat').textContent = latest.battery + ' %';
+                document.getElementById('val-temp').textContent = latest.temperature + ' °C';
+                document.getElementById('val-hum').textContent = latest.humidity + ' %';
+
+                const relayEl = document.getElementById('val-relay');
+                relayEl.textContent = latest.relay_status == 1 ? 'ON' : 'OFF';
+                relayEl.className = 'card-value ' + (latest.relay_status == 1 ? 'badge-on' : 'badge-off');
+
+                const buzzerEl = document.getElementById('val-buzzer');
+                buzzerEl.textContent = latest.buzzer_status == 1 ? 'AKTIF' : 'MATI';
+                buzzerEl.className = 'card-value ' + (latest.buzzer_status == 1 ? 'badge-on' : 'badge-off');
+
+                if (latest.latitude && latest.longitude && latest.latitude !== 0) {
+                    const pos = [latest.latitude, latest.longitude];
+                    if (!marker) {
+                        marker = L.marker(pos).addTo(map).bindPopup('Posisi Skuter Terkini').openPopup();
+                        map.setView(pos, 16);
+                    } else {
+                        marker.setLatLng(pos);
+                        map.panTo(pos);
+                    }
+
+                    const coords = data
+                        .filter(d => d.latitude && d.longitude && d.latitude !== 0)
+                        .map(d => [d.latitude, d.longitude])
+                        .reverse();
+                    pathLine.setLatLngs(coords);
+                }
+
+                const tbody = document.getElementById('history-body');
+                tbody.innerHTML = data.map(row => `
+                    <tr>
+                        <td>${formatWaktu(row.created_at)}</td>
+                        <td>${row.latitude}</td>
+                        <td>${row.longitude}</td>
+                        <td>${row.temperature} °C</td>
+                        <td>${row.humidity} %</td>
+                        <td>${row.battery} %</td>
+                        <td>${row.relay_status == 1 ? 'ON' : 'OFF'}</td>
+                        <td>${row.buzzer_status == 1 ? 'AKTIF' : 'MATI'}</td>
+                    </tr>
+                `).join('');
+
+            } catch (err) {
+                console.error('Gagal mengambil data:', err);
+            }
+        }
+
+        fetchScooterData();
+        setInterval(fetchScooterData, 5000);
+    </script>
+</body>
+</html>
